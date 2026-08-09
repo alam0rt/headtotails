@@ -184,7 +184,7 @@ func (v *OIDCValidator) refreshJWKS(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("wif: fetch JWKS: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("wif: JWKS endpoint returned %d", resp.StatusCode)
@@ -250,7 +250,7 @@ func (v *OIDCValidator) discoverJWKSURI(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("wif: OIDC discovery fetch: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("wif: OIDC discovery returned %d", resp.StatusCode)
