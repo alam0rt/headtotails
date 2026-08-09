@@ -16,7 +16,7 @@
           name = "headtotails";
 
           packages = with pkgs; [
-            # Go toolchain — 1.25.x is the default `go` in nixpkgs-unstable
+            # Go toolchain — headscale 0.29 requires go >= 1.26.5
             go
 
             # C compiler — required for `go test -race`

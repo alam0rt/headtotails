@@ -88,9 +88,9 @@ const (
 	testHMACSecret   = "headtotails-hmac-secret-32-chars!!" // exactly 30 chars
 	testTailnetName  = "-"
 
-	// headscale Docker image — must match the proto definitions (v0.28)
+	// headscale Docker image — must match the proto definitions (v0.29)
 	headscaleImage = "headscale/headscale"
-	headscaleTag   = "0.28"
+	headscaleTag   = "0.29"
 )
 
 func TestMain(m *testing.M) {
@@ -257,7 +257,7 @@ policy:
 	}
 	fmt.Println("[stack] headscale user 'testuser' created")
 
-	// Get the user ID (headscale 0.28 requires numeric ID for preauthkeys).
+	// Get the user ID (headscale 0.29 requires numeric ID for preauthkeys).
 	userListOut, err := dockerExecOutput(containerID, "headscale", "users", "list", "--output", "json")
 	if err != nil {
 		_ = pool.Purge(container)

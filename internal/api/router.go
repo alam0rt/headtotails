@@ -61,7 +61,6 @@ func (ro *Router) Build() chi.Router {
 
 	// Core middleware.
 	r.Use(middleware.RequestID)
-	r.Use(middleware.RealIP)
 	r.Use(prometheusMiddleware)
 	r.Use(slogMiddleware)
 	r.Use(middleware.Recoverer)
@@ -114,6 +113,16 @@ func (ro *Router) Build() chi.Router {
 		deviceInvites := notImplementedReason("device invites are a Tailscale SaaS feature; headscale has no invite concept")
 		r.Get("/device/{deviceId}/device-invites", deviceInvites)
 		r.Post("/device/{deviceId}/device-invites", deviceInvites)
+		r.Post("/device-invites/-/accept", deviceInvites)
+		r.Get("/device-invites/{deviceInviteId}", deviceInvites)
+		r.Delete("/device-invites/{deviceInviteId}", deviceInvites)
+		r.Post("/device-invites/{deviceInviteId}/resend", deviceInvites)
+
+		// Tailnet lifecycle — headscale serves exactly one tailnet, created out of band.
+		tailnetLifecycle := notImplementedReason("tailnet creation and deletion are Tailscale SaaS features; a headscale server is a single tailnet")
+		r.Delete("/tailnet/{tailnet}", tailnetLifecycle)
+		r.Get("/organizations/{organization}/tailnets", tailnetLifecycle)
+		r.Post("/organizations/{organization}/tailnets", tailnetLifecycle)
 
 		// Auth keys.
 		k := &keysHandler{hs: ro.hs, tailnetName: ro.tailnetName}
@@ -138,9 +147,8 @@ func (ro *Router) Build() chi.Router {
 		p := &policyHandler{hs: ro.hs}
 		r.Get("/tailnet/{tailnet}/acl", p.GetPolicy)
 		r.Post("/tailnet/{tailnet}/acl", p.SetPolicy)
-		aclSaaS := notImplementedReason("headscale has no dedicated policy validation or preview gRPC endpoint")
-		r.Post("/tailnet/{tailnet}/acl/preview", aclSaaS)
-		r.Post("/tailnet/{tailnet}/acl/validate", aclSaaS)
+		r.Post("/tailnet/{tailnet}/acl/validate", p.ValidatePolicy)
+		r.Post("/tailnet/{tailnet}/acl/preview", notImplementedReason("headscale has no policy preview gRPC endpoint; use /acl/validate to check a policy"))
 
 		// DNS — headscale manages DNS via config file, not a runtime API.
 		dns := notImplementedReason("headscale manages DNS via its config file; no gRPC API for runtime DNS changes")
@@ -157,47 +165,73 @@ func (ro *Router) Build() chi.Router {
 		r.Put("/tailnet/{tailnet}/dns/split-dns", dns)
 
 		// Webhooks — headscale has no event bus or webhook dispatch.
+		// Individual webhook endpoints are addressed at the top level, not under
+		// /tailnet/{tailnet}, per the Tailscale API.
 		webhooks := notImplementedReason("webhooks are a Tailscale SaaS feature; headscale has no event bus")
 		r.Get("/tailnet/{tailnet}/webhooks", webhooks)
 		r.Post("/tailnet/{tailnet}/webhooks", webhooks)
-		r.Get("/tailnet/{tailnet}/webhooks/{endpointId}", webhooks)
-		r.Patch("/tailnet/{tailnet}/webhooks/{endpointId}", webhooks)
-		r.Delete("/tailnet/{tailnet}/webhooks/{endpointId}", webhooks)
-		r.Post("/tailnet/{tailnet}/webhooks/{endpointId}/rotate", webhooks)
-		r.Post("/tailnet/{tailnet}/webhooks/{endpointId}/test", webhooks)
+		r.Get("/webhooks/{endpointId}", webhooks)
+		r.Patch("/webhooks/{endpointId}", webhooks)
+		r.Delete("/webhooks/{endpointId}", webhooks)
+		r.Post("/webhooks/{endpointId}/rotate", webhooks)
+		r.Post("/webhooks/{endpointId}/test", webhooks)
 
 		// Logging — SaaS log streaming to third-party SIEM.
 		logging := notImplementedReason("log streaming is a Tailscale SaaS feature; headscale logs to stdout")
-		r.Get("/tailnet/{tailnet}/logging/{logType}", logging)
-		r.Post("/tailnet/{tailnet}/logging/{logType}", logging)
+		r.Get("/tailnet/{tailnet}/logging/configuration", logging)
+		r.Get("/tailnet/{tailnet}/logging/network", logging)
 		r.Get("/tailnet/{tailnet}/logging/{logType}/stream", logging)
+		r.Put("/tailnet/{tailnet}/logging/{logType}/stream", logging)
+		r.Delete("/tailnet/{tailnet}/logging/{logType}/stream", logging)
+		r.Get("/tailnet/{tailnet}/logging/{logType}/stream/status", logging)
+		r.Post("/tailnet/{tailnet}/aws-external-id", logging)
+		r.Post("/tailnet/{tailnet}/aws-external-id/{id}/validate-aws-trust-policy", logging)
 
 		// Contacts — SaaS billing/security contacts.
 		contacts := notImplementedReason("contacts are a Tailscale SaaS feature; headscale has no contact management")
 		r.Get("/tailnet/{tailnet}/contacts", contacts)
 		r.Patch("/tailnet/{tailnet}/contacts/{contactType}", contacts)
+		r.Post("/tailnet/{tailnet}/contacts/{contactType}/resend-verification-email", contacts)
 
-		// User invites — SaaS invite flow.
+		// User invites — SaaS invite flow. Individual invites are top-level.
 		userInvites := notImplementedReason("user invites are a Tailscale SaaS feature; headscale creates users directly")
 		r.Get("/tailnet/{tailnet}/user-invites", userInvites)
 		r.Post("/tailnet/{tailnet}/user-invites", userInvites)
-		r.Get("/tailnet/{tailnet}/user-invites/{userInviteId}", userInvites)
-		r.Delete("/tailnet/{tailnet}/user-invites/{userInviteId}", userInvites)
-		r.Post("/tailnet/{tailnet}/user-invites/{userInviteId}/resend", userInvites)
+		r.Get("/user-invites/{userInviteId}", userInvites)
+		r.Delete("/user-invites/{userInviteId}", userInvites)
+		r.Post("/user-invites/{userInviteId}/resend", userInvites)
 
-		// Device posture integrations — SaaS third-party integrations.
+		// Device posture integrations — SaaS third-party integrations. Individual
+		// integrations are top-level.
 		postureInteg := notImplementedReason("posture integrations are a Tailscale SaaS feature; headscale has no posture API")
 		r.Get("/tailnet/{tailnet}/posture/integrations", postureInteg)
 		r.Post("/tailnet/{tailnet}/posture/integrations", postureInteg)
-		r.Get("/tailnet/{tailnet}/posture/integrations/{integrationId}", postureInteg)
-		r.Patch("/tailnet/{tailnet}/posture/integrations/{integrationId}", postureInteg)
-		r.Delete("/tailnet/{tailnet}/posture/integrations/{integrationId}", postureInteg)
+		r.Get("/posture/integrations/{id}", postureInteg)
+		r.Patch("/posture/integrations/{id}", postureInteg)
+		r.Delete("/posture/integrations/{id}", postureInteg)
 
-		// Services (VIP) — SaaS networking feature.
-		services := notImplementedReason("VIP services are a Tailscale SaaS feature; headscale has no equivalent")
+		// Services (formerly VIP services) — SaaS networking feature.
+		services := notImplementedReason("services are a Tailscale SaaS feature; headscale has no equivalent")
 		r.Get("/tailnet/{tailnet}/services", services)
-		r.Put("/tailnet/{tailnet}/services/{serviceId}", services)
-		r.Delete("/tailnet/{tailnet}/services/{serviceId}", services)
+		r.Get("/tailnet/{tailnet}/services/{serviceName}", services)
+		r.Put("/tailnet/{tailnet}/services/{serviceName}", services)
+		r.Delete("/tailnet/{tailnet}/services/{serviceName}", services)
+		r.Get("/tailnet/{tailnet}/services/{serviceName}/devices", services)
+		r.Get("/tailnet/{tailnet}/services/{serviceName}/device/{deviceId}/approved", services)
+		r.Post("/tailnet/{tailnet}/services/{serviceName}/device/{deviceId}/approved", services)
+		// Legacy paths still used by the official tailscale Go client.
+		r.Get("/tailnet/{tailnet}/vip-services", services)
+		r.Get("/tailnet/{tailnet}/vip-services/{serviceName}", services)
+		r.Put("/tailnet/{tailnet}/vip-services/{serviceName}", services)
+		r.Delete("/tailnet/{tailnet}/vip-services/{serviceName}", services)
+
+		// OAuth apps — SaaS credential management.
+		oauthApps := notImplementedReason("OAuth apps are a Tailscale SaaS feature; headtotails issues its own client credentials")
+		r.Get("/tailnet/{tailnet}/oauth-apps", oauthApps)
+		r.Post("/tailnet/{tailnet}/oauth-apps", oauthApps)
+		r.Get("/tailnet/{tailnet}/oauth-apps/{appId}", oauthApps)
+		r.Put("/tailnet/{tailnet}/oauth-apps/{appId}", oauthApps)
+		r.Delete("/tailnet/{tailnet}/oauth-apps/{appId}", oauthApps)
 
 		// Tailnet settings — SaaS infrastructure.
 		settings := notImplementedReason("tailnet settings (auto-updates, billing, HTTPS) are Tailscale SaaS features")
@@ -233,6 +267,7 @@ func slogMiddleware(next http.Handler) http.Handler {
 			"duration_ms", time.Since(start).Milliseconds(),
 			"bytes_written", ww.BytesWritten(),
 			"remote_ip", requestRemoteIP(r),
+			"forwarded_for", requestForwardedFor(r),
 			"user_agent", r.UserAgent(),
 			"request_id", middleware.GetReqID(r.Context()),
 		)

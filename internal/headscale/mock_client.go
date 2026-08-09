@@ -45,6 +45,24 @@ func (_m *MockHeadscaleClient) AuthApprove(ctx context.Context, user string, nod
 	return r0, r1
 }
 
+// CheckPolicy provides a mock function with given fields: ctx, policy
+func (_m *MockHeadscaleClient) CheckPolicy(ctx context.Context, policy string) error {
+	ret := _m.Called(ctx, policy)
+
+	if len(ret) == 0 {
+		panic("no return value specified for CheckPolicy")
+	}
+
+	var r0 error
+	if rf, ok := ret.Get(0).(func(context.Context, string) error); ok {
+		r0 = rf(ctx, policy)
+	} else {
+		r0 = ret.Error(0)
+	}
+
+	return r0
+}
+
 // CreatePreAuthKey provides a mock function with given fields: ctx, req
 func (_m *MockHeadscaleClient) CreatePreAuthKey(ctx context.Context, req *v1.CreatePreAuthKeyRequest) (*v1.PreAuthKey, error) {
 	ret := _m.Called(ctx, req)

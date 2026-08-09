@@ -35,6 +35,7 @@ type HeadscaleClient interface {
 	// Policy
 	GetPolicy(ctx context.Context) (string, error)
 	SetPolicy(ctx context.Context, policy string) error
+	CheckPolicy(ctx context.Context, policy string) error
 }
 
 // GRPCClient is the real implementation of HeadscaleClient backed by gRPC.
@@ -191,5 +192,12 @@ func (c *GRPCClient) GetPolicy(ctx context.Context) (string, error) {
 
 func (c *GRPCClient) SetPolicy(ctx context.Context, policy string) error {
 	_, err := c.client.SetPolicy(c.withAPIKey(ctx), &v1.SetPolicyRequest{Policy: policy})
+	return err
+}
+
+// CheckPolicy validates a policy document without persisting it. Requires
+// headscale >= 0.29, which added the CheckPolicy RPC.
+func (c *GRPCClient) CheckPolicy(ctx context.Context, policy string) error {
+	_, err := c.client.CheckPolicy(c.withAPIKey(ctx), &v1.CheckPolicyRequest{Policy: policy})
 	return err
 }

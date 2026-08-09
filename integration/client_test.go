@@ -124,6 +124,28 @@ func TestClientPolicyFile(t *testing.T) {
 	require.NoError(t, err, "Set policy (round-trip)")
 }
 
+// TestClientPolicyValidate exercises POST /acl/validate, which headtotails
+// backs with headscale's CheckPolicy RPC (added in 0.29).
+func TestClientPolicyValidate(t *testing.T) {
+	client := newTailscaleClient(t)
+	ctx := context.Background()
+
+	t.Run("valid policy passes", func(t *testing.T) {
+		err := client.PolicyFile().Validate(ctx, `{
+			"acls": [{"action": "accept", "src": ["*"], "dst": ["*:*"]}]
+		}`)
+		assert.NoError(t, err, "Validate should accept a well-formed policy")
+	})
+
+	t.Run("invalid policy is rejected", func(t *testing.T) {
+		// References a group that the policy never defines.
+		err := client.PolicyFile().Validate(ctx, `{
+			"acls": [{"action": "accept", "src": ["group:nonexistent"], "dst": ["*:*"]}]
+		}`)
+		assert.Error(t, err, "Validate should reject a policy with an undefined group")
+	})
+}
+
 // TestClientOperatorSequence replays the exact call sequence the Tailscale
 // Kubernetes operator uses, driven entirely by the official client library:
 //

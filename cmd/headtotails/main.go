@@ -20,11 +20,19 @@ import (
 
 var version = "dev"
 
-const targetTailscaleAPIVersion = "0.28.0"
+const (
+	// targetTailscaleClientVersion is the tailscale.com/client/tailscale/v2
+	// release whose API surface this build was reconciled against.
+	targetTailscaleClientVersion = "2.10.1"
+	// minHeadscaleVersion is the oldest headscale that supports every gRPC call
+	// headtotails makes (0.29 added CheckPolicy, used by /acl/validate).
+	minHeadscaleVersion = "0.29.0"
+)
 
 func printVersion() {
 	fmt.Printf("headtotails version: %s\n", version)
-	fmt.Printf("target tailscale api: %s\n", targetTailscaleAPIVersion)
+	fmt.Printf("target tailscale api: %s\n", targetTailscaleClientVersion)
+	fmt.Printf("min headscale version: %s\n", minHeadscaleVersion)
 }
 
 func shouldPrintVersion(args []string) bool {

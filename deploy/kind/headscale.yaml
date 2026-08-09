@@ -64,7 +64,7 @@ spec:
     spec:
       containers:
         - name: headscale
-          image: headscale/headscale:0.28
+          image: headscale/headscale:0.29
           imagePullPolicy: IfNotPresent
           args: ["serve"]
           ports:

@@ -60,3 +60,56 @@ func (h *policyHandler) SetPolicy(w http.ResponseWriter, r *http.Request) {
 
 	writeJSON(w, http.StatusOK, map[string]string{"policy": policyStr})
 }
+
+// ValidatePolicy handles POST /tailnet/{tailnet}/acl/validate.
+//
+// Tailscale accepts either a policy document (JSON/HuJSON object) or a list of
+// ACL tests (JSON array) in the body, and validates the currently-saved policy
+// when the body is empty. headscale's CheckPolicy RPC (added in 0.29) validates
+// a policy document only, so ACL test runs are reported as unimplemented.
+//
+// On success the response is 200 with an empty body, matching the upstream API;
+// validation failures are returned as 400 with a message, which the official
+// tailscale client surfaces as an APIError.
+func (h *policyHandler) ValidatePolicy(w http.ResponseWriter, r *http.Request) {
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "failed to read request body")
+		return
+	}
+
+	policy := strings.TrimSpace(string(body))
+
+	switch {
+	case policy == "":
+		// Empty body means "validate what is currently saved".
+		current, err := h.hs.GetPolicy(r.Context())
+		if err != nil {
+			if status.Code(err) == codes.NotFound || status.Code(err) == codes.Unknown {
+				current = "{}"
+			} else {
+				writeGRPCError(w, r, err)
+				return
+			}
+		}
+		policy = current
+	case strings.HasPrefix(policy, "["):
+		writeError(w, http.StatusNotImplemented,
+			"headscale has no ACL test runner; only policy document validation is supported")
+		return
+	}
+
+	if err := h.hs.CheckPolicy(r.Context(), policy); err != nil {
+		if status.Code(err) == codes.Unimplemented {
+			writeError(w, http.StatusNotImplemented,
+				"policy validation requires headscale >= 0.29, which added the CheckPolicy RPC")
+			return
+		}
+		// A failed check is a property of the submitted policy, not a transport
+		// failure, so report it as a client error rather than mapping the gRPC code.
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	w.WriteHeader(http.StatusOK)
+}

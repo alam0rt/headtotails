@@ -1,6 +1,12 @@
 ## Tailscale API v2 vs. headtotails coverage
 
-Cross-referencing the [Tailscale API v2 endpoint reference](https://github.com/itunified-io/mcp-tailscale/blob/286bc5862708e7044fbdb019c1fe35114d3747b4/docs/api-reference.md), the `tailscale-client-go-v2` client library, and the headtotails router.
+Cross-referencing the [Tailscale API v2 OpenAPI spec](https://api.tailscale.com/api/v2?outputOpenapiSchema=true)
+(93 endpoints), the `tailscale.com/client/tailscale/v2` client library (v2.10.1),
+and the headtotails router.
+
+Every endpoint in the spec is explicitly registered, so an unsupported call gets
+`501` with a reason rather than a `404` from the catch-all or a `405` from a
+neighbouring route.
 
 ### 🟢 Implemented (backed by headscale gRPC)
 
@@ -25,8 +31,9 @@ Cross-referencing the [Tailscale API v2 endpoint reference](https://github.com/i
 | `/users/{id}/delete` | POST | — | `DeleteUser` |
 | `/tailnet/{t}/acl` | GET | `PolicyFile().Get()` / `.Raw()` | `GetPolicy` |
 | `/tailnet/{t}/acl` | POST | `PolicyFile().Set()` | `SetPolicy` |
+| `/tailnet/{t}/acl/validate` | POST | `PolicyFile().Validate()` | `CheckPolicy` (headscale ≥ 0.29) |
 
-**19 endpoints implemented**, all backed by headscale v0.28 gRPC calls.
+**20 endpoints implemented**, all backed by headscale v0.29 gRPC calls.
 
 ### 🟡 501 Not Implemented — no headscale gRPC backing
 
@@ -42,6 +49,7 @@ All of the following endpoints are registered in the router and return `501 Not 
 | `/device/{id}/attributes/{key}` | POST | `Devices().SetPostureAttribute()` | Device posture is a SaaS-only feature |
 | `/device/{id}/attributes/{key}` | DELETE | `Devices().DeletePostureAttribute()` | Device posture is a SaaS-only feature |
 | `/device/{id}/device-invites` | GET/POST | — | SaaS invite flow; headscale has no invite concept |
+| `/tailnet/{t}/device-attributes` | PATCH | — | Bulk posture attribute update; SaaS-only |
 
 #### DNS (8 endpoints)
 
@@ -63,8 +71,11 @@ All of the following endpoints are registered in the router and return `501 Not 
 
 | Endpoint | Method | Client method | Reason |
 |---|---|---|---|
-| `/tailnet/{t}/acl/validate` | POST | `PolicyFile().Validate()` | headscale has no dedicated validation RPC |
 | `/tailnet/{t}/acl/preview` | POST | — | SaaS policy preview feature |
+
+`/acl/validate` is implemented (see above). A body containing a list of ACL
+*tests* rather than a policy document still returns `501` — headscale has no ACL
+test runner.
 
 #### Users (SaaS-only actions)
 
@@ -80,16 +91,23 @@ All of the following endpoints are registered in the router and return `501 Not 
 | Endpoint | Method | Client method | Reason |
 |---|---|---|---|
 | `/tailnet/{t}/webhooks` | GET/POST | `Webhooks().List()` / `Create()` | headscale has no event bus or webhook dispatch |
-| `/tailnet/{t}/webhooks/{id}` | GET/PATCH/DELETE | `Webhooks().Get()` / `Update()` / `Delete()` | Same |
-| `/tailnet/{t}/webhooks/{id}/rotate` | POST | `Webhooks().RotateSecret()` | Same |
-| `/tailnet/{t}/webhooks/{id}/test` | POST | `Webhooks().Test()` | Same |
+| `/webhooks/{id}` | GET/PATCH/DELETE | `Webhooks().Get()` / `Update()` / `Delete()` | Same |
+| `/webhooks/{id}/rotate` | POST | `Webhooks().RotateSecret()` | Same |
+| `/webhooks/{id}/test` | POST | `Webhooks().Test()` | Same |
+
+Note that individual webhook endpoints are addressed at the API root, not under
+`/tailnet/{t}`.
 
 #### Logging (SaaS log streaming)
 
 | Endpoint | Method | Client method | Reason |
 |---|---|---|---|
-| `/tailnet/{t}/logging/{type}` | GET/POST | `Logging().*` | SaaS log streaming to third-party SIEM; headscale logs to stdout |
-| `/tailnet/{t}/logging/{type}/stream` | GET | `Logging().LogstreamConfiguration()` | Same |
+| `/tailnet/{t}/logging/configuration` | GET | `Logging().*` | SaaS log streaming to third-party SIEM; headscale logs to stdout |
+| `/tailnet/{t}/logging/network` | GET | `Logging().*` | Same |
+| `/tailnet/{t}/logging/{type}/stream` | GET/PUT/DELETE | `Logging().LogstreamConfiguration()` etc. | Same |
+| `/tailnet/{t}/logging/{type}/stream/status` | GET | — | Same |
+| `/tailnet/{t}/aws-external-id` | POST | `Logging().CreateOrGetAwsExternalId()` | AWS S3 log streaming setup |
+| `/tailnet/{t}/aws-external-id/{id}/validate-aws-trust-policy` | POST | `Logging().ValidateAWSTrustPolicy()` | Same |
 
 #### Contacts (SaaS billing/security)
 
@@ -97,28 +115,53 @@ All of the following endpoints are registered in the router and return `501 Not 
 |---|---|---|---|
 | `/tailnet/{t}/contacts` | GET | `Contacts().Get()` | Billing/security contacts are a SaaS concept |
 | `/tailnet/{t}/contacts/{type}` | PATCH | `Contacts().Update()` | Same |
+| `/tailnet/{t}/contacts/{type}/resend-verification-email` | POST | — | Same |
 
 #### User invites (SaaS invite flow)
 
 | Endpoint | Method | Client method | Reason |
 |---|---|---|---|
 | `/tailnet/{t}/user-invites` | GET/POST | — | headscale creates users directly; no invite concept |
-| `/tailnet/{t}/user-invites/{id}` | GET/DELETE | — | Same |
-| `/tailnet/{t}/user-invites/{id}/resend` | POST | — | Same |
+| `/user-invites/{id}` | GET/DELETE | — | Same |
+| `/user-invites/{id}/resend` | POST | — | Same |
+| `/device-invites/{id}` | GET/DELETE | — | Same |
+| `/device-invites/{id}/resend` | POST | — | Same |
+| `/device-invites/-/accept` | POST | — | Same |
 
 #### Device posture integrations (SaaS third-party integrations)
 
 | Endpoint | Method | Client method | Reason |
 |---|---|---|---|
 | `/tailnet/{t}/posture/integrations` | GET/POST | `DevicePosture().ListIntegrations()` / `CreateIntegration()` | No headscale concept |
-| `/tailnet/{t}/posture/integrations/{id}` | GET/PATCH/DELETE | `DevicePosture().GetIntegration()` etc. | Same |
+| `/posture/integrations/{id}` | GET/PATCH/DELETE | `DevicePosture().GetIntegration()` etc. | Same |
 
-#### VIP services (SaaS networking feature)
+#### Services (SaaS networking feature)
+
+Renamed from "VIP services" in the v2.10.0 client. The client still calls the
+legacy `/tailnet/{t}/vip-services` paths, so headtotails registers those as
+aliases alongside the spec's `/tailnet/{t}/services`.
 
 | Endpoint | Method | Client method | Reason |
 |---|---|---|---|
-| `/tailnet/{t}/services` | GET | `VIPServices().List()` | Virtual IP services are a Tailscale SaaS feature |
-| `/tailnet/{t}/services/{id}` | PUT/DELETE | `VIPServices().Update()` / `Delete()` | Same |
+| `/tailnet/{t}/services` | GET | `Services().List()` | Services are a Tailscale SaaS feature |
+| `/tailnet/{t}/services/{name}` | GET/PUT/DELETE | `Services().Get()` / `CreateOrUpdate()` / `Delete()` | Same |
+| `/tailnet/{t}/services/{name}/devices` | GET | — | Same |
+| `/tailnet/{t}/services/{name}/device/{id}/approved` | GET/POST | — | Same |
+| `/tailnet/{t}/vip-services`, `/tailnet/{t}/vip-services/{name}` | GET/PUT/DELETE | as above (deprecated aliases) | Same |
+
+#### OAuth apps (SaaS credential management)
+
+| Endpoint | Method | Client method | Reason |
+|---|---|---|---|
+| `/tailnet/{t}/oauth-apps` | GET/POST | — | headtotails issues its own client credentials |
+| `/tailnet/{t}/oauth-apps/{appId}` | GET/PUT/DELETE | — | Same |
+
+#### Tailnet lifecycle (SaaS multi-tenancy)
+
+| Endpoint | Method | Client method | Reason |
+|---|---|---|---|
+| `/tailnet/{t}` | DELETE | — | A headscale server *is* a single tailnet |
+| `/organizations/{org}/tailnets` | GET/POST | — | Same |
 
 #### Tailnet settings (SaaS infrastructure)
 
@@ -132,23 +175,30 @@ All of the following endpoints are registered in the router and return `501 Not 
 
 | Category | Total | Implemented | 501 Stub | Reason |
 |---|---|---|---|---|
-| **OAuth** | 1 | 1 | 0 | |
-| **Auth keys** (basic) | 4 | 4 | 0 | |
-| **Keys** (OAuth/federated) | 1 | 0 | 1 | SaaS identity management |
-| **Devices** (core) | 3 | 3 | 0 | |
-| **Devices** (mutations) | 7 | 5 | 2 | authorize/expire/name/tags/routes implemented; ip/key are SaaS-only |
-| **Device posture** | 3 | 0 | 3 | SaaS-only |
-| **Device invites** | 2 | 0 | 2 | SaaS invite flow |
-| **Users** | 6 | 3 | 3 | list/get/delete implemented; approve/suspend/restore/role are SaaS |
-| **ACL** | 4 | 2 | 2 | validate/preview have no gRPC backing |
-| **DNS** | 11 | 0 | 11 | headscale uses config file |
-| **Tailnet settings** | 2 | 0 | 2 | SaaS infrastructure |
-| **Contacts** | 2 | 0 | 2 | SaaS billing/security |
+| **OAuth token issuance** | 1 | 1 | 0 | headtotails-native (not in the Tailscale spec) |
+| **Devices** | 11 | 9 | 2 | list/get/delete/authorize/expire/name/tags/routes implemented; `ip`/`key` are SaaS-only |
+| **Auth keys** | 5 | 4 | 1 | OAuth client / federated identity keys are SaaS-only |
+| **Users** | 7 | 3 | 4 | list/get/delete implemented; approve/suspend/restore/role are SaaS |
+| **ACL** | 4 | 3 | 1 | get/set/validate implemented; preview has no gRPC backing |
+| **DNS** | 11 | 0 | 11 | headscale uses a config file, not a runtime API |
+| **Logging** | 8 | 0 | 8 | SaaS log streaming (incl. AWS external ID setup) |
+| **Services** | 7 | 0 | 7 | SaaS networking feature |
 | **Webhooks** | 7 | 0 | 7 | No event bus in headscale |
-| **Logging** | 3 | 0 | 3 | SaaS log streaming |
+| **Device invites** | 6 | 0 | 6 | SaaS invite flow |
 | **User invites** | 5 | 0 | 5 | SaaS invite flow |
 | **Posture integrations** | 5 | 0 | 5 | SaaS third-party integrations |
-| **VIP services** | 3 | 0 | 3 | SaaS networking feature |
-| **Totals** | **~69** | **~19** | **~50** | |
+| **OAuth apps** | 5 | 0 | 5 | headtotails issues its own client credentials |
+| **Device posture** | 4 | 0 | 4 | SaaS-only |
+| **Contacts** | 3 | 0 | 3 | SaaS billing/security |
+| **Tailnet lifecycle** | 3 | 0 | 3 | A headscale server is a single tailnet |
+| **Tailnet settings** | 2 | 0 | 2 | SaaS infrastructure |
+| **Totals** | **94** | **20** | **74** | 93 spec endpoints + `/oauth/token` |
 
-The **19 implemented endpoints cover the full Tailscale Kubernetes operator flow** (OAuth, auth keys, device listing) plus the Terraform provider's needs (device mutations, ACL management, user management). The remaining ~50 endpoints are SaaS-only features with no headscale gRPC equivalent.
+The router additionally registers 4 deprecated `vip-services` aliases, which the
+official Go client still calls, and a catch-all so any endpoint Tailscale adds in
+future returns `501` rather than `404`.
+
+The **20 implemented endpoints cover the full Tailscale Kubernetes operator flow**
+(OAuth, auth keys, device listing) plus the Terraform provider's needs (device
+mutations, ACL management and validation, user management). The remaining 74 are
+SaaS-only features with no headscale gRPC equivalent.
