@@ -66,13 +66,21 @@ func (k *testJWTKey) signJWT(t *testing.T, claims map[string]any) string {
 // jwkJSON returns the JWK JSON for the public key.
 func (k *testJWTKey) jwkJSON(t *testing.T) json.RawMessage {
 	t.Helper()
-	pub := k.privateKey.PublicKey
+	// PublicKey.Bytes returns the uncompressed SEC 1 point encoding,
+	// 0x04 || X || Y, with each P-256 coordinate padded to 32 bytes. The X/Y
+	// big.Int fields were deprecated in Go 1.26, and reading them back out
+	// would also drop any leading zero byte the JWK encoding requires.
+	const coordLen = 32
+	raw, err := k.privateKey.PublicKey.Bytes()
+	require.NoError(t, err)
+	require.Len(t, raw, 1+2*coordLen)
+
 	jwk := map[string]string{
 		"kty": "EC",
 		"crv": "P-256",
 		"kid": k.kid,
-		"x":   base64.RawURLEncoding.EncodeToString(pub.X.Bytes()),
-		"y":   base64.RawURLEncoding.EncodeToString(pub.Y.Bytes()),
+		"x":   base64.RawURLEncoding.EncodeToString(raw[1 : 1+coordLen]),
+		"y":   base64.RawURLEncoding.EncodeToString(raw[1+coordLen:]),
 		"use": "sig",
 		"alg": "ES256",
 	}
@@ -146,14 +154,14 @@ func startFakeOIDCServer(t *testing.T, jwkKeys ...json.RawMessage) *httptest.Ser
 		w.Header().Set("Content-Type", "application/json")
 		scheme := "http"
 		issuer := fmt.Sprintf("%s://%s", scheme, r.Host)
-		json.NewEncoder(w).Encode(map[string]string{
+		_ = json.NewEncoder(w).Encode(map[string]string{
 			"issuer":   issuer,
 			"jwks_uri": issuer + "/.well-known/jwks.json",
 		})
 	})
 	mux.HandleFunc("/.well-known/jwks.json", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{
+		_ = json.NewEncoder(w).Encode(map[string]any{
 			"keys": jwkKeys,
 		})
 	})
@@ -569,7 +577,7 @@ func TestOIDCValidator_JWKSCaching(t *testing.T) {
 	mux.HandleFunc("/.well-known/openid-configuration", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		issuer := fmt.Sprintf("http://%s", r.Host)
-		json.NewEncoder(w).Encode(map[string]string{
+		_ = json.NewEncoder(w).Encode(map[string]string{
 			"issuer":   issuer,
 			"jwks_uri": issuer + "/.well-known/jwks.json",
 		})
@@ -577,7 +585,7 @@ func TestOIDCValidator_JWKSCaching(t *testing.T) {
 	mux.HandleFunc("/.well-known/jwks.json", func(w http.ResponseWriter, r *http.Request) {
 		fetchCount++
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{
+		_ = json.NewEncoder(w).Encode(map[string]any{
 			"keys": []json.RawMessage{key.jwkJSON(t)},
 		})
 	})
