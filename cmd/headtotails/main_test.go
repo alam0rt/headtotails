@@ -34,5 +34,6 @@ func TestPrintVersion(t *testing.T) {
 	out := string(buf[:n])
 
 	assert.Contains(t, out, "headtotails version: test-version")
-	assert.Contains(t, out, "target tailscale api: 0.28.0")
+	assert.Contains(t, out, "target tailscale api: "+targetTailscaleClientVersion)
+	assert.Contains(t, out, "min headscale version: "+minHeadscaleVersion)
 }

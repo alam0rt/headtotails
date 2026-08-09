@@ -31,13 +31,21 @@ It is designed to run **alongside an existing headscale server**, making headsca
 | `GET /api/v2/tailnet/{t}/users`, `GET /api/v2/users/{id}` | ✅ |
 | `POST /api/v2/users/{id}/delete` | ✅ |
 | `GET/POST /api/v2/tailnet/{t}/acl` | ✅ |
+| `POST /api/v2/tailnet/{t}/acl/validate` | ✅ (headscale ≥ 0.29) |
 | `/healthz`, `/metrics` | ✅ |
-| DNS, webhooks, logging, settings, posture, ... | `501` (see below) |
+| DNS, webhooks, logging, settings, posture, services, OAuth apps, invites, ... | `501` (see below) |
+
+Every path in the [Tailscale API v2 spec](https://api.tailscale.com/api/v2?outputOpenapiSchema=true)
+is explicitly routed, so unsupported endpoints answer `501` with a reason
+rather than `404`/`405`. This build is reconciled against
+`tailscale.com/client/tailscale/v2` **v2.10.1**.
 
 ## Prerequisites
 
-- **headscale ≥ 0.28** with `policy.mode: database` in its config (required for
-  ACL read/write via gRPC)
+- **headscale ≥ 0.29** with `policy.mode: database` in its config (required for
+  ACL read/write via gRPC). 0.28 works for everything except
+  `POST /acl/validate`, which needs the `CheckPolicy` RPC added in 0.29 and
+  returns `501` on older servers.
 - headscale gRPC accessible (insecure or TLS) from where headtotails runs
 
 ### Why headtotails exists
@@ -131,15 +139,18 @@ export OAUTH_HMAC_SECRET=a-32-byte-random-secret-here!!!
 ```bash
 ./headtotails --version
 # headtotails version: dev
-# target tailscale api: 0.28.0
+# target tailscale api: 2.10.1
+# min headscale version: 0.29.0
 
 ./headtotails version
 # headtotails version: dev
-# target tailscale api: 0.28.0
+# target tailscale api: 2.10.1
+# min headscale version: 0.29.0
 ```
 
 Release builds inject the binary version at build time and always report the
-targeted Tailscale API version (`0.28.0`).
+targeted Tailscale API client version (`2.10.1`) and the minimum headscale
+version required for full endpoint coverage (`0.29.0`).
 
 ## Usage with the Tailscale Kubernetes Operator
 
@@ -248,7 +259,7 @@ For a dedicated Gateway API deployment guide with examples, see
 ## Real-World Examples
 
 The [`examples/`](examples/) directory contains tested manifests for common
-use cases. These have been verified end-to-end against headscale 0.28 with the
+use cases. These have been verified end-to-end against headscale 0.29 with the
 Tailscale Kubernetes operator.
 
 ### Expose a Service onto the tailnet
@@ -365,7 +376,7 @@ Unit tests:        go test ./internal/...           (no Docker required)
 Integration tests: HEADSCALE_INTEGRATION_TEST=1 go test -v ./integration/...
 ```
 
-Integration tests spin up headscale 0.28 via Docker/Podman automatically using `dockertest`, build and start headtotails as a subprocess, and run the full API call sequence end-to-end.
+Integration tests spin up headscale 0.29 via Docker/Podman automatically using `dockertest`, build and start headtotails as a subprocess, and run the full API call sequence end-to-end.
 
 ## API coverage
 
