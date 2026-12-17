@@ -351,3 +351,21 @@ func TestResolveTailnetUserNoUsers(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, resolveErr.status)
 	m.AssertExpectations(t)
 }
+
+// A key headscale returns without timestamps must still decode with the
+// official client, which parses created and expires as time.Time.
+func TestListKeysWithTailscaleClientMissingTimestamps(t *testing.T) {
+	m := &headscale.MockHeadscaleClient{}
+	m.On("ListUsers", mock.Anything).Return([]*v1.User{{Id: 1, Name: "default"}}, nil)
+	m.On("ListPreAuthKeys", mock.Anything, "default").Return([]*v1.PreAuthKey{{Id: 5}}, nil)
+	router, tok := setupTestRouter(m)
+	srv := httptest.NewServer(router)
+	defer srv.Close()
+
+	keys, err := newTestTailscaleClient(t, srv.URL, tok).Keys().List(context.Background(), false)
+	require.NoError(t, err)
+	require.Len(t, keys, 1)
+	assert.Equal(t, "5", keys[0].ID)
+	assert.Equal(t, "auth", keys[0].KeyType)
+	assert.True(t, keys[0].Created.IsZero())
+}

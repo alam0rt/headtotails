@@ -22,9 +22,13 @@ type Config struct {
 	WIFIssuerURL      string `envconfig:"WIF_ISSUER_URL"`
 	WIFAudience       string `envconfig:"WIF_AUDIENCE"`
 	WIFClientID       string `envconfig:"WIF_CLIENT_ID"`
-	LogLevel          string `envconfig:"LOG_LEVEL" default:"info"`
-	LogAddSource      bool   `envconfig:"LOG_ADD_SOURCE" default:"false"`
-	Environment       string `envconfig:"ENVIRONMENT" default:"production"`
+	// WIFSubjects is a comma-separated list of JWT subjects allowed to exchange
+	// a token, e.g. "system:serviceaccount:tailscale:operator". Entries may use
+	// path.Match globs.
+	WIFSubjects  []string `envconfig:"WIF_SUBJECTS"`
+	LogLevel     string   `envconfig:"LOG_LEVEL" default:"info"`
+	LogAddSource bool     `envconfig:"LOG_ADD_SOURCE" default:"false"`
+	Environment  string   `envconfig:"ENVIRONMENT" default:"production"`
 }
 
 // Load reads config from environment variables and validates that
@@ -62,7 +66,10 @@ func (c *Config) validate() error {
 		return fmt.Errorf("required config values must be non-empty: %s", strings.Join(missing, ", "))
 	}
 
-	// When WIF is enabled, issuer URL and client ID are required.
+	// When WIF is enabled, every check that narrows which tokens can be
+	// exchanged is required. Any workload the issuer signs a token for (with
+	// Kubernetes, every service account in the cluster) could otherwise trade
+	// it for an admin token.
 	if c.WIFEnabled {
 		var wifMissing []string
 		if strings.TrimSpace(c.WIFIssuerURL) == "" {
@@ -71,9 +78,24 @@ func (c *Config) validate() error {
 		if strings.TrimSpace(c.WIFClientID) == "" {
 			wifMissing = append(wifMissing, "WIF_CLIENT_ID")
 		}
+		if strings.TrimSpace(c.WIFAudience) == "" {
+			wifMissing = append(wifMissing, "WIF_AUDIENCE")
+		}
+		if !hasNonEmpty(c.WIFSubjects) {
+			wifMissing = append(wifMissing, "WIF_SUBJECTS")
+		}
 		if len(wifMissing) > 0 {
 			return fmt.Errorf("WIF_ENABLED=true requires non-empty: %s", strings.Join(wifMissing, ", "))
 		}
 	}
 	return nil
+}
+
+func hasNonEmpty(values []string) bool {
+	for _, v := range values {
+		if strings.TrimSpace(v) != "" {
+			return true
+		}
+	}
+	return false
 }

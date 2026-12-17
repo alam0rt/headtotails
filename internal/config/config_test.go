@@ -124,10 +124,12 @@ func TestLoadWIFEnabledSuccess(t *testing.T) {
 	t.Setenv("WIF_ISSUER_URL", "https://kubernetes.default.svc")
 	t.Setenv("WIF_AUDIENCE", "headtotails")
 	t.Setenv("WIF_CLIENT_ID", "ts-operator")
+	t.Setenv("WIF_SUBJECTS", "system:serviceaccount:tailscale:operator, system:serviceaccount:tailscale:ts-*")
 
 	cfg, err := Load()
 	require.NoError(t, err)
 	assert.True(t, cfg.WIFEnabled)
+	assert.Equal(t, []string{"system:serviceaccount:tailscale:operator", " system:serviceaccount:tailscale:ts-*"}, cfg.WIFSubjects)
 	assert.Equal(t, "https://kubernetes.default.svc", cfg.WIFIssuerURL)
 	assert.Equal(t, "headtotails", cfg.WIFAudience)
 	assert.Equal(t, "ts-operator", cfg.WIFClientID)
@@ -167,15 +169,32 @@ func TestLoadWIFEnabledRejectsBothMissing(t *testing.T) {
 	assert.Contains(t, err.Error(), "WIF_CLIENT_ID")
 }
 
-func TestLoadWIFEnabledAudienceOptional(t *testing.T) {
-	setBaseEnv(t)
-	t.Setenv("WIF_ENABLED", "true")
-	t.Setenv("WIF_ISSUER_URL", "https://kubernetes.default.svc")
-	t.Setenv("WIF_CLIENT_ID", "ts-operator")
-	// WIF_AUDIENCE intentionally not set
+// Audience and subjects are required: without them any workload the issuer
+// signs a token for could exchange it for an admin token.
+func TestLoadWIFEnabledRequiresAudienceAndSubjects(t *testing.T) {
+	tests := []struct {
+		name, audience, subjects string
+		wantMissing              []string
+	}{
+		{"neither", "", "", []string{"WIF_AUDIENCE", "WIF_SUBJECTS"}},
+		{"no audience", "", "system:serviceaccount:tailscale:operator", []string{"WIF_AUDIENCE"}},
+		{"no subjects", "headtotails", "", []string{"WIF_SUBJECTS"}},
+		{"blank subjects", "headtotails", " , ", []string{"WIF_SUBJECTS"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			setBaseEnv(t)
+			t.Setenv("WIF_ENABLED", "true")
+			t.Setenv("WIF_ISSUER_URL", "https://kubernetes.default.svc")
+			t.Setenv("WIF_CLIENT_ID", "ts-operator")
+			t.Setenv("WIF_AUDIENCE", tt.audience)
+			t.Setenv("WIF_SUBJECTS", tt.subjects)
 
-	cfg, err := Load()
-	require.NoError(t, err, "WIF_AUDIENCE should be optional")
-	assert.True(t, cfg.WIFEnabled)
-	assert.Empty(t, cfg.WIFAudience)
+			_, err := Load()
+			require.Error(t, err)
+			for _, m := range tt.wantMissing {
+				assert.Contains(t, err.Error(), m)
+			}
+		})
+	}
 }

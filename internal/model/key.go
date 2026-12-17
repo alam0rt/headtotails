@@ -18,13 +18,15 @@ type KeyCapability struct {
 	Devices KeyCapabilityDevices `json:"devices"`
 }
 
-// Key represents a Tailscale auth key.
+// Key represents a Tailscale auth key. KeyType is always "auth": headscale
+// pre-auth keys are the only keys headtotails lists or creates.
 type Key struct {
 	ID           string        `json:"id"`
+	KeyType      string        `json:"keyType"`
 	Key          string        `json:"key,omitempty"`
 	Description  string        `json:"description,omitempty"`
-	Created      string        `json:"created"`
-	Expires      string        `json:"expires"`
+	Created      string        `json:"created,omitempty"`
+	Expires      string        `json:"expires,omitempty"`
 	Revoked      string        `json:"revoked,omitempty"`
 	Invalid      bool          `json:"invalid"`
 	Capabilities KeyCapability `json:"capabilities"`

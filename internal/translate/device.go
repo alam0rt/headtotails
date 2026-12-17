@@ -10,18 +10,31 @@ import (
 
 // NodeToDevice converts a headscale proto Node to a Tailscale API Device.
 func NodeToDevice(n *v1.Node) model.Device {
+	id := fmt.Sprintf("%d", n.GetId())
 	d := model.Device{
-		ID:         fmt.Sprintf("%d", n.GetId()),
+		ID:         id,
+		NodeID:     id, // headscale uses the decimal node ID as the StableNodeID
 		Name:       n.GetName(),
 		Hostname:   n.GetName(),
 		Addresses:  n.GetIpAddresses(),
 		Authorized: true,
 		Tags:       n.GetTags(),
-		NodeKey:    n.GetNodeKey(),
+		// Both keys come from headscale in Tailscale's text form
+		// ("mkey:<hex>", "nodekey:<hex>"), which is what the Tailscale API
+		// returns. The operator matches machineKey to find a device that
+		// registered but died before writing its device ID to its state Secret.
+		MachineKey:         n.GetMachineKey(),
+		NodeKey:            n.GetNodeKey(),
+		ConnectedToControl: n.GetOnline(),
+		IsEphemeral:        n.GetPreAuthKey().GetEphemeral(),
 	}
 
 	if u := n.GetUser(); u != nil {
 		d.User = u.GetName()
+	}
+
+	if ca := n.GetCreatedAt(); ca != nil {
+		d.Created = ca.AsTime().Format(time.RFC3339)
 	}
 
 	if ls := n.GetLastSeen(); ls != nil {

@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       build:
-        description: "Build number appended to the Tailscale API major version (e.g. 7 → 0.28.7)"
+        description: "Build number appended to the headscale minor version (e.g. 0 → 0.29.0)"
         required: true
         type: string
       patch:
@@ -28,7 +28,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       release_version: ${{ steps.compute.outputs.release_version }}
-      ts_api_major: ${{ steps.compute.outputs.ts_api_major }}
+      headscale_minor: ${{ steps.compute.outputs.headscale_minor }}
       image_tags: ${{ steps.compute.outputs.image_tags }}
     steps:
       - uses: actions/checkout@v4
@@ -41,7 +41,7 @@ jobs:
           build="${{ github.event.inputs.build }}"
           patch="${{ github.event.inputs.patch }}"
 
-          if [[ ! "${build}" =~ ^[0-9A-Za-z._-]+$ ]]; then
+          if [[ ! "${build}" =~ ^[0-9]+$ ]]; then
             echo "Invalid build input: ${build}" >&2
             exit 1
           fi
@@ -51,39 +51,64 @@ jobs:
             exit 1
           fi
 
-          # Extract the target Tailscale API version from source.
-          ts_api_full=$(grep -oP 'targetTailscaleAPIVersion\s*=\s*"\K[^"]+' cmd/headtotails/main.go)
-          if [[ -z "${ts_api_full}" ]]; then
-            echo "Could not extract targetTailscaleAPIVersion from cmd/headtotails/main.go" >&2
+          # Releases are numbered after the headscale minor they need, taken
+          # from minHeadscaleVersion in cmd/headtotails/main.go: 0.29.0 → 0.29.<build>.
+          min_headscale=$(grep -oP 'minHeadscaleVersion\s*=\s*"\K[^"]+' cmd/headtotails/main.go)
+          if [[ ! "${min_headscale}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Could not extract minHeadscaleVersion from cmd/headtotails/main.go" >&2
             exit 1
           fi
-          # Major is the first two segments, e.g. "0.28" from "0.28.0".
-          ts_api_major="${ts_api_full%.*}"
+          headscale_minor="${min_headscale%.*}"
 
-          version="${ts_api_major}.${build}"
+          version="${headscale_minor}.${build}"
           if [[ -n "${patch}" ]]; then
             version="${version}-${patch}"
           fi
 
+          if git ls-remote --exit-code --tags origin "refs/tags/${version}" >/dev/null; then
+            echo "Release ${version} already exists" >&2
+            exit 1
+          fi
+
           image_base="${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}"
 
-          # Three tags per release:
-          #   1. Exact version       — e.g. 0.28.7 or 0.28.7-rc1
-          #   2. Tailscale API compat — e.g. ts-api-0.28 (floating)
-          #   3. latest                              (floating)
+          # Exact version, e.g. 0.29.0 or 0.29.1-rc1. A pre-release (one with
+          # a patch suffix) gets only that tag; a release also moves the
+          # floating headscale-minor tag (e.g. 0.29) and latest.
           tags="${image_base}:${version}"
-          tags="${tags},${image_base}:ts-api-${ts_api_major}"
-          tags="${tags},${image_base}:latest"
+          if [[ -z "${patch}" ]]; then
+            tags="${tags},${image_base}:${headscale_minor}"
+            tags="${tags},${image_base}:latest"
+          fi
 
-          echo "release_version=${version}" >> "${GITHUB_OUTPUT}"
-          echo "ts_api_major=${ts_api_major}" >> "${GITHUB_OUTPUT}"
-          echo "image_tags=${tags}" >> "${GITHUB_OUTPUT}"
+          {
+            echo "release_version=${version}"
+            echo "headscale_minor=${headscale_minor}"
+            echo "image_tags=${tags}"
+          } >> "${GITHUB_OUTPUT}"
+
+  # ── Tests ──────────────────────────────────────────────────────────────────
+  test:
+    name: Unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+
+      - name: Test
+        run: CGO_ENABLED=0 go test -count=1 -timeout 5m ./internal/... ./cmd/...
 
   # ── Build & push container image ───────────────────────────────────────────
   docker:
     name: Build & push image
     runs-on: ubuntu-latest
-    needs: version
+    needs:
+      - version
+      - test
     steps:
       - uses: actions/checkout@v4
 
@@ -138,5 +163,7 @@ jobs:
         with:
           tag_name: ${{ needs.version.outputs.release_version }}
           name: ${{ needs.version.outputs.release_version }}
+          target_commitish: ${{ github.sha }}
+          prerelease: ${{ github.event.inputs.patch != '' }}
           generate_release_notes: true
           files: headtotails-linux-amd64-${{ needs.version.outputs.release_version }}

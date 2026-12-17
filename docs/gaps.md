@@ -13,11 +13,12 @@ neighbouring route.
 | Endpoint | Method | Client method | headscale gRPC |
 |---|---|---|---|
 | `/oauth/token` | POST | `tailscale.OAuth` auth flow | HMAC token (headtotails-native) |
+| `/oauth/token-exchange` | POST | `tailscale.IdentityFederation` auth flow | OIDC JWT check, then HMAC token (headtotails-native; `WIF_*`) |
 | `/tailnet/{t}/keys` | GET | `Keys().List()` | `ListPreAuthKeys` |
 | `/tailnet/{t}/keys` | POST | `Keys().Create()` | `CreatePreAuthKey` |
 | `/tailnet/{t}/keys/{id}` | GET | `Keys().Get()` | `ListPreAuthKeys` (filter) |
 | `/tailnet/{t}/keys/{id}` | DELETE | `Keys().Delete()` | `DeletePreAuthKey` |
-| `/tailnet/{t}/devices` | GET | `Devices().List()` | `ListNodes` |
+| `/tailnet/{t}/devices` | GET | `Devices().List()` (filters, `fields=all`) | `ListNodes`, filtered in headtotails |
 | `/device/{id}` | GET | `Devices().Get()` | `GetNode` |
 | `/device/{id}` | DELETE | `Devices().Delete()` | `DeleteNode` |
 | `/device/{id}/authorized` | POST | `Devices().SetAuthorized()` | `RegisterNode` |
@@ -33,7 +34,18 @@ neighbouring route.
 | `/tailnet/{t}/acl` | POST | `PolicyFile().Set()` | `SetPolicy` |
 | `/tailnet/{t}/acl/validate` | POST | `PolicyFile().Validate()` | `CheckPolicy` (headscale ≥ 0.29) |
 
-**20 endpoints implemented**, all backed by headscale v0.29 gRPC calls.
+**21 endpoints implemented**, backed by headscale v0.29 gRPC calls or, for the
+two OAuth endpoints, by headtotails itself.
+
+Devices carry `nodeId` (the decimal headscale node ID, which headscale also uses
+as the StableNodeID that `tailscaled` reports), `machineKey`, `created`,
+`connectedToControl` and `isEphemeral`. The device list accepts the Tailscale
+filters `id`, `nodeId`, `name`, `hostname`, `machineKey`, `nodeKey`, `user`,
+`os`, `tags` and `addresses`; a filter matches if any value matches, and unknown
+filters are ignored, as with Tailscale. `fields=all` adds `advertisedRoutes` and
+`enabledRoutes`. A device ID that is not a headscale node ID is `404`.
+
+
 
 ### 🟡 501 Not Implemented — no headscale gRPC backing
 
@@ -135,19 +147,15 @@ Note that individual webhook endpoints are addressed at the API root, not under
 | `/tailnet/{t}/posture/integrations` | GET/POST | `DevicePosture().ListIntegrations()` / `CreateIntegration()` | No headscale concept |
 | `/posture/integrations/{id}` | GET/PATCH/DELETE | `DevicePosture().GetIntegration()` etc. | Same |
 
-#### Services (SaaS networking feature)
+#### Services (creating or changing one)
 
-Renamed from "VIP services" in the v2.10.0 client. The client still calls the
-legacy `/tailnet/{t}/vip-services` paths, so headtotails registers those as
-aliases alongside the spec's `/tailnet/{t}/services`.
+See the Services reads above for why. The legacy `vip-services` alias of the PUT
+behaves the same.
 
 | Endpoint | Method | Client method | Reason |
 |---|---|---|---|
-| `/tailnet/{t}/services` | GET | `Services().List()` | Services are a Tailscale SaaS feature |
-| `/tailnet/{t}/services/{name}` | GET/PUT/DELETE | `Services().Get()` / `CreateOrUpdate()` / `Delete()` | Same |
-| `/tailnet/{t}/services/{name}/devices` | GET | — | Same |
-| `/tailnet/{t}/services/{name}/device/{id}/approved` | GET/POST | — | Same |
-| `/tailnet/{t}/vip-services`, `/tailnet/{t}/vip-services/{name}` | GET/PUT/DELETE | as above (deprecated aliases) | Same |
+| `/tailnet/{t}/services/{name}` | PUT | `Services().CreateOrUpdate()` | headscale does not implement Tailscale Services |
+| `/tailnet/{t}/services/{name}/device/{id}/approved` | POST | — | Same |
 
 #### OAuth apps (SaaS credential management)
 
@@ -175,14 +183,14 @@ aliases alongside the spec's `/tailnet/{t}/services`.
 
 | Category | Total | Implemented | 501 Stub | Reason |
 |---|---|---|---|---|
-| **OAuth token issuance** | 1 | 1 | 0 | headtotails-native (not in the Tailscale spec) |
+| **OAuth token issuance and exchange** | 2 | 2 | 0 | headtotails-native (not in the Tailscale spec) |
 | **Devices** | 11 | 9 | 2 | list/get/delete/authorize/expire/name/tags/routes implemented; `ip`/`key` are SaaS-only |
 | **Auth keys** | 5 | 4 | 1 | OAuth client / federated identity keys are SaaS-only |
 | **Users** | 7 | 3 | 4 | list/get/delete implemented; approve/suspend/restore/role are SaaS |
 | **ACL** | 4 | 3 | 1 | get/set/validate implemented; preview has no gRPC backing |
 | **DNS** | 11 | 0 | 11 | headscale uses a config file, not a runtime API |
 | **Logging** | 8 | 0 | 8 | SaaS log streaming (incl. AWS external ID setup) |
-| **Services** | 7 | 0 | 7 | SaaS networking feature |
+| **Services** | 7 | 5 | 2 | headscale has none: reads answer empty or `404`, writes `501` |
 | **Webhooks** | 7 | 0 | 7 | No event bus in headscale |
 | **Device invites** | 6 | 0 | 6 | SaaS invite flow |
 | **User invites** | 5 | 0 | 5 | SaaS invite flow |
@@ -192,13 +200,14 @@ aliases alongside the spec's `/tailnet/{t}/services`.
 | **Contacts** | 3 | 0 | 3 | SaaS billing/security |
 | **Tailnet lifecycle** | 3 | 0 | 3 | A headscale server is a single tailnet |
 | **Tailnet settings** | 2 | 0 | 2 | SaaS infrastructure |
-| **Totals** | **94** | **20** | **74** | 93 spec endpoints + `/oauth/token` |
+| **Totals** | **95** | **26** | **69** | 93 spec endpoints + `/oauth/token` and `/oauth/token-exchange`; 26 = 21 backed + 5 Services reads |
 
-The router additionally registers 4 deprecated `vip-services` aliases, which the
+The router additionally registers 4 legacy `vip-services` aliases, which the
 official Go client still calls, and a catch-all so any endpoint Tailscale adds in
 future returns `501` rather than `404`.
 
-The **20 implemented endpoints cover the full Tailscale Kubernetes operator flow**
-(OAuth, auth keys, device listing) plus the Terraform provider's needs (device
-mutations, ACL management and validation, user management). The remaining 74 are
-SaaS-only features with no headscale gRPC equivalent.
+The implemented endpoints cover the **Tailscale Kubernetes operator flow**
+(OAuth or workload identity federation, auth keys, devices, and the `Tailnet`
+resource's readiness check) plus the Terraform provider's needs (device
+mutations, ACL management and validation, user management). The remaining 69 are
+features with no headscale equivalent.

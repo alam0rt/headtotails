@@ -27,6 +27,8 @@ func TestPreAuthKeyToKey(t *testing.T) {
 
 	got := PreAuthKeyToKey(in)
 	assert.Equal(t, "99", got.ID)
+	assert.Equal(t, "auth", got.KeyType)
+	assert.True(t, got.Capabilities.Devices.Create.Preauthorized)
 	assert.True(t, got.Invalid)
 	assert.True(t, got.Capabilities.Devices.Create.Reusable)
 	assert.True(t, got.Capabilities.Devices.Create.Ephemeral)

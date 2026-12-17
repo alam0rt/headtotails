@@ -23,7 +23,13 @@ Current behavior is intentionally minimal:
 
 - token endpoints at `/oauth/token` and `/api/v2/oauth/token`
 - `grant_type=client_credentials` only
-- static credential check via `OAUTH_CLIENT_ID` and `OAUTH_CLIENT_SECRET`
+- static credential check via `OAUTH_CLIENT_ID` and `OAUTH_CLIENT_SECRET`, as
+  form fields or HTTP Basic; Basic credentials are also accepted form-encoded,
+  as RFC 6749 §2.3.1 specifies and as Go's `golang.org/x/oauth2` sends them
+- optional workload identity federation at `/oauth/token-exchange` and
+  `/api/v2/oauth/token-exchange` (`WIF_ENABLED`): an OIDC token from
+  `WIF_ISSUER_URL` with audience `WIF_AUDIENCE` and a subject in
+  `WIF_SUBJECTS` is exchanged for a bearer token
 - short-lived bearer tokens (~1 hour)
 - bearer validation for `/api/v2/*`
 - direct `HEADSCALE_API_KEY` acceptance as an alternate auth path

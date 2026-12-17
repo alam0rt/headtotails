@@ -13,13 +13,17 @@ import (
 func PreAuthKeyToKey(k *v1.PreAuthKey) model.Key {
 	key := model.Key{
 		ID:      fmt.Sprintf("%d", k.GetId()),
+		KeyType: "auth",
 		Invalid: k.GetUsed(),
 		Capabilities: model.KeyCapability{
 			Devices: model.KeyCapabilityDevices{
 				Create: model.KeyCapabilityDevicesCreate{
 					Reusable:  k.GetReusable(),
 					Ephemeral: k.GetEphemeral(),
-					Tags:      k.GetAclTags(),
+					// headscale has no device approval, so every node a key
+					// registers is authorized.
+					Preauthorized: true,
+					Tags:          k.GetAclTags(),
 				},
 			},
 		},

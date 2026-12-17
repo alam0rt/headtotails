@@ -90,7 +90,7 @@ const (
 
 	// headscale Docker image — must match the proto definitions (v0.29)
 	headscaleImage = "headscale/headscale"
-	headscaleTag   = "0.29"
+	headscaleTag   = "0.29.8"
 )
 
 func TestMain(m *testing.M) {
@@ -428,11 +428,20 @@ func freePort() (string, error) {
 	return port, nil
 }
 
-// dockerExecOutput runs a command inside a container and returns stdout+stderr.
+// dockerExecOutput runs a command inside a container and returns its stdout.
+// stderr is left out because callers parse the output, and podman's docker
+// shim writes warnings there (e.g. about oom_score_adj when rootless); it is
+// included in the error instead.
 func dockerExecOutput(containerID string, args ...string) (string, error) {
 	fullArgs := append([]string{"exec", containerID}, args...)
-	out, err := exec.Command("docker", fullArgs...).CombinedOutput()
-	return string(out), err
+	cmd := exec.Command("docker", fullArgs...)
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return string(out), fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr.String()))
+	}
+	return string(out), nil
 }
 
 // ---------------------------------------------------------------------------

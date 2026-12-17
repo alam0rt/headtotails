@@ -22,7 +22,8 @@ It is designed to run **alongside an existing headscale server**, making headsca
 | Endpoint group | Status |
 |---|---|
 | `POST /oauth/token` (client credentials) | ✅ |
-| `GET/DELETE /api/v2/tailnet/{t}/devices` | ✅ |
+| `POST /oauth/token-exchange` (workload identity federation) | ✅ (opt-in, see `WIF_*`) |
+| `GET /api/v2/tailnet/{t}/devices` (with filters and `fields=all`) | ✅ |
 | `GET/DELETE /api/v2/device/{id}` | ✅ |
 | `POST /api/v2/device/{id}/authorized,expire,name,tags` | ✅ |
 | `GET/POST /api/v2/device/{id}/routes` | ✅ |
@@ -32,8 +33,9 @@ It is designed to run **alongside an existing headscale server**, making headsca
 | `POST /api/v2/users/{id}/delete` | ✅ |
 | `GET/POST /api/v2/tailnet/{t}/acl` | ✅ |
 | `POST /api/v2/tailnet/{t}/acl/validate` | ✅ (headscale ≥ 0.29) |
+| `GET /api/v2/tailnet/{t}/services` and named-service reads/deletes | ✅ always empty / `404` (headscale has no Tailscale Services) |
 | `/healthz`, `/metrics` | ✅ |
-| DNS, webhooks, logging, settings, posture, services, OAuth apps, invites, ... | `501` (see below) |
+| Creating services, DNS, webhooks, logging, settings, posture, OAuth apps, invites, ... | `501` (see below) |
 
 Every path in the [Tailscale API v2 spec](https://api.tailscale.com/api/v2?outputOpenapiSchema=true)
 is explicitly routed, so unsupported endpoints answer `501` with a reason
@@ -84,6 +86,16 @@ headtotails is configured entirely via environment variables:
 | `LOG_LEVEL` | | `info` | Minimum log level (`debug`, `info`, `warn`, `error`) |
 | `LOG_ADD_SOURCE` | | `false` | Include source file/line in logs |
 | `ENVIRONMENT` | | `production` | Environment label emitted with each log event |
+| `WIF_ENABLED` | | `false` | Enable `POST /oauth/token-exchange` (workload identity federation) |
+| `WIF_ISSUER_URL` | with WIF | — | OIDC issuer whose tokens are accepted, e.g. the cluster's service-account issuer |
+| `WIF_CLIENT_ID` | with WIF | — | Client ID callers must present |
+| `WIF_AUDIENCE` | with WIF | — | Audience the token must carry |
+| `WIF_SUBJECTS` | with WIF | — | Comma-separated subjects allowed to exchange a token, e.g. `system:serviceaccount:tailscale:operator`; entries may be `path.Match` globs |
+
+With WIF enabled, the issuer, client ID, audience and subject allowlist are all
+required, and tokens must carry `exp`. Without the audience and subject checks,
+any workload the issuer signs a token for (with Kubernetes, every service
+account in the cluster) could exchange it for an admin token.
 
 ### Scaling / replicas
 
@@ -151,6 +163,7 @@ export OAUTH_HMAC_SECRET=a-32-byte-random-secret-here!!!
 Release builds inject the binary version at build time and always report the
 targeted Tailscale API client version (`2.10.1`) and the minimum headscale
 version required for full endpoint coverage (`0.29.0`).
+
 
 ## Usage with the Tailscale Kubernetes Operator
 
@@ -376,16 +389,18 @@ Unit tests:        go test ./internal/...           (no Docker required)
 Integration tests: HEADSCALE_INTEGRATION_TEST=1 go test -v ./integration/...
 ```
 
-Integration tests spin up headscale 0.29 via Docker/Podman automatically using `dockertest`, build and start headtotails as a subprocess, and run the full API call sequence end-to-end.
+Integration tests spin up headscale 0.29.8 via Docker/Podman automatically using `dockertest`, build and start headtotails as a subprocess, and run the full API call sequence end-to-end.
 
 ## API coverage
 
-headtotails implements **19 of ~69 Tailscale API v2 endpoints** -- the ones
-that have headscale gRPC backing. The remaining ~50 endpoints return
-`501 Not Implemented` with a JSON body explaining why.
+headtotails routes 95 endpoints: the 93 in the Tailscale API v2 spec plus its
+own OAuth token and token-exchange endpoints. **21** are implemented, backed by
+headscale gRPC or by headtotails' own OAuth. **5** more, the Tailscale Services
+reads, answer without a backend because headscale has no services. The
+remaining **69** return `501 Not Implemented` with a JSON body explaining why.
 
 This is intentional. headtotails is a **translation layer**, not a
-reimplementation of the Tailscale SaaS platform. The ~50 unimplemented
+reimplementation of the Tailscale SaaS platform. The unimplemented
 endpoints cover features that have no headscale equivalent:
 
 - **DNS management** -- headscale configures DNS via its YAML config file, not
@@ -393,16 +408,24 @@ endpoints cover features that have no headscale equivalent:
 - **Webhooks** -- headscale has no event bus or webhook dispatch.
 - **Log streaming** -- headscale logs to stdout; there is no SIEM integration.
 - **Device posture / integrations** -- SaaS-only compliance features.
-- **VIP services, contacts, tailnet settings** -- SaaS billing and networking
-  infrastructure.
+- **Contacts, tailnet settings** -- SaaS billing infrastructure.
+- **Tailscale Services (VIP services)** -- headscale does not implement them,
+  so headtotails cannot create one. Reads answer truthfully instead of `501`:
+  the list is empty and a named service is `404`. That lets the operator's
+  `Tailnet` resource become ready and its cleanup paths finish, while creating a
+  `ProxyGroup` Ingress or Service still fails with a clear `501`.
 - **User/device invites** -- headscale creates users directly.
 
 Returning fake data for these endpoints would be worse than returning 501,
 because callers would believe they configured something when nothing changed.
 
-The 19 implemented endpoints cover the **full Tailscale Kubernetes operator
-flow** (OAuth, auth keys, device listing/deletion) and the **Terraform
-provider's core needs** (device mutations, ACL management, user management).
+The implemented endpoints cover the **Tailscale Kubernetes operator flow**
+(OAuth or workload identity federation, auth keys, device listing, lookup by
+machine key and deletion, and the `Tailnet` resource's readiness check) and the
+**Terraform provider's core needs** (device mutations, ACL management, user
+management). The operator features that need Tailscale Services, `ProxyGroup`
+Ingresses and Services, cannot work with headscale; see
+[`docs/k8s-operator-compatibility.md`](docs/k8s-operator-compatibility.md).
 
 For the full endpoint-by-endpoint breakdown, see [`docs/gaps.md`](docs/gaps.md).
 
@@ -417,8 +440,10 @@ internal/
   api/
     router.go                chi router, middleware wiring
     auth.go                  OAuth token endpoint, bearer middleware
+    wif.go                   OAuth token exchange (workload identity federation)
     devices.go               /device and /tailnet/{t}/devices handlers
     keys.go                  /tailnet/{t}/keys handlers
+    services.go              /tailnet/{t}/services reads (always empty)
     users.go                 /tailnet/{t}/users handlers
     policy.go                /tailnet/{t}/acl handlers
     metrics.go               Prometheus middleware

@@ -104,7 +104,7 @@ func TestGetDevice(t *testing.T) {
 			name:       "invalid id",
 			deviceID:   "abc",
 			mockSetup:  func(m *headscale.MockHeadscaleClient) {},
-			wantStatus: http.StatusBadRequest,
+			wantStatus: http.StatusNotFound,
 		},
 		{
 			name:     "permission denied",

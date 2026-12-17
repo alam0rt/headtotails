@@ -4,10 +4,12 @@ import (
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -93,7 +95,10 @@ func OAuthTokenHandler(clientID, clientSecret, hmacSecret string, store *tokenSt
 			return
 		}
 
-		if id != clientID || secret != clientSecret {
+		// Accept the credentials either as sent or form-decoded; see
+		// parseOAuthCredentials.
+		if !credentialsMatch(id, secret, clientID, clientSecret) &&
+			!credentialsMatch(basicAuthUnescape(id), basicAuthUnescape(secret), clientID, clientSecret) {
 			writeError(w, http.StatusUnauthorized, "invalid client credentials")
 			return
 		}
@@ -117,11 +122,18 @@ func OAuthTokenHandler(clientID, clientSecret, hmacSecret string, store *tokenSt
 
 // parseOAuthCredentials extracts client_id and client_secret from Basic Auth
 // or from the request form body.
+//
+// RFC 6749 section 2.3.1 says a client form-urlencodes its id and secret
+// before putting them in the Basic Authorization header, and the Go oauth2
+// library (used by the Tailscale client and the Kubernetes operator) does.
+// So they are also tried decoded. A secret holding "/", "+" or "=" used to fail
+// that first attempt with 401, and only worked because the library then
+// retried with the credentials in the form body.
 func parseOAuthCredentials(r *http.Request) (id, secret string, ok bool) {
 	// Try Basic Auth first.
 	id, secret, ok = r.BasicAuth()
 	if ok && id != "" {
-		return
+		return id, secret, true
 	}
 
 	// Fall back to form body (requires ParseForm to have been called).
@@ -202,3 +214,23 @@ type TokenStoreKey struct{}
 
 // MarshalJSON is not used — included to suppress unused import warning.
 var _ = json.Marshal
+
+// basicAuthUnescape decodes a form-urlencoded Basic auth value. A value that
+// is not valid form encoding is returned as it is.
+func basicAuthUnescape(v string) string {
+	if !strings.ContainsAny(v, "%+") {
+		return v
+	}
+	d, err := url.QueryUnescape(v)
+	if err != nil {
+		return v
+	}
+	return d
+}
+
+// credentialsMatch compares client credentials in constant time.
+func credentialsMatch(id, secret, wantID, wantSecret string) bool {
+	idOK := subtle.ConstantTimeCompare([]byte(id), []byte(wantID)) == 1
+	secretOK := subtle.ConstantTimeCompare([]byte(secret), []byte(wantSecret)) == 1
+	return idOK && secretOK
+}

@@ -101,6 +101,7 @@ func main() {
 			IssuerURL: cfg.WIFIssuerURL,
 			Audience:  cfg.WIFAudience,
 			ClientID:  cfg.WIFClientID,
+			Subjects:  cfg.WIFSubjects,
 		},
 	)
 	r := router.Build()
