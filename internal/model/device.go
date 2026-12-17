@@ -2,7 +2,12 @@ package model
 
 // Device represents a Tailscale device (maps to a headscale Node).
 type Device struct {
+	// ID is the legacy device identifier. NodeID is the preferred one. Both
+	// carry the headscale node ID: headscale uses the decimal node ID as the
+	// node's StableNodeID, which is what tailscaled reports as its device ID
+	// and what the Kubernetes operator later passes to GET/DELETE /device/{id}.
 	ID                        string   `json:"id"`
+	NodeID                    string   `json:"nodeId"`
 	Addresses                 []string `json:"addresses"`
 	Name                      string   `json:"name"`
 	Hostname                  string   `json:"hostname"`
@@ -12,15 +17,21 @@ type Device struct {
 	OS                        string   `json:"os"`
 	Created                   string   `json:"created"`
 	LastSeen                  string   `json:"lastSeen"`
+	ConnectedToControl        bool     `json:"connectedToControl"`
 	KeyExpiryDisabled         bool     `json:"keyExpiryDisabled"`
 	Expires                   string   `json:"expires"`
 	Authorized                bool     `json:"authorized"`
+	IsEphemeral               bool     `json:"isEphemeral"`
 	IsExternal                bool     `json:"isExternal"`
 	MachineKey                string   `json:"machineKey"`
 	NodeKey                   string   `json:"nodeKey"`
 	User                      string   `json:"user"`
 	Tags                      []string `json:"tags"`
 	BlocksIncomingConnections bool     `json:"blocksIncomingConnections"`
+
+	// Only included when listing with ?fields=all, as in the Tailscale API.
+	AdvertisedRoutes []string `json:"advertisedRoutes,omitempty"`
+	EnabledRoutes    []string `json:"enabledRoutes,omitempty"`
 }
 
 // DeviceList is the response for listing devices.

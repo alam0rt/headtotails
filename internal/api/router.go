@@ -29,6 +29,9 @@ type WIFConfig struct {
 	IssuerURL string
 	Audience  string
 	ClientID  string
+	// Subjects lists the JWT subjects allowed to exchange a token; entries
+	// may use path.Match globs.
+	Subjects []string
 }
 
 // NewRouter constructs a new Router.
@@ -50,7 +53,7 @@ func NewRouter(
 		wifClientID:     wif.ClientID,
 	}
 	if wif.Enabled {
-		ro.wifValidator = NewOIDCValidator(wif.IssuerURL, wif.Audience, wif.ClientID, nil)
+		ro.wifValidator = NewOIDCValidator(wif.IssuerURL, wif.Audience, wif.ClientID, nil).WithSubjects(wif.Subjects)
 	}
 	return ro
 }
@@ -78,7 +81,7 @@ func (ro *Router) Build() chi.Router {
 	r.Post("/oauth/token-exchange", tokenExchangeHandler)
 	r.Post("/api/v2/oauth/token-exchange", tokenExchangeHandler)
 
-		// Health check — no auth required.
+	// Health check — no auth required.
 	r.Get("/healthz", healthzHandler)
 
 	// Prometheus metrics — no auth required.
@@ -210,20 +213,22 @@ func (ro *Router) Build() chi.Router {
 		r.Patch("/posture/integrations/{id}", postureInteg)
 		r.Delete("/posture/integrations/{id}", postureInteg)
 
-		// Services (formerly VIP services) — SaaS networking feature.
-		services := notImplementedReason("services are a Tailscale SaaS feature; headscale has no equivalent")
-		r.Get("/tailnet/{tailnet}/services", services)
-		r.Get("/tailnet/{tailnet}/services/{serviceName}", services)
-		r.Put("/tailnet/{tailnet}/services/{serviceName}", services)
-		r.Delete("/tailnet/{tailnet}/services/{serviceName}", services)
-		r.Get("/tailnet/{tailnet}/services/{serviceName}/devices", services)
-		r.Get("/tailnet/{tailnet}/services/{serviceName}/device/{deviceId}/approved", services)
-		r.Post("/tailnet/{tailnet}/services/{serviceName}/device/{deviceId}/approved", services)
+		// Services (formerly VIP services). headscale has none, so reads report
+		// an empty tailnet and writes return 501; see servicesHandler.
+		svc := servicesHandler{}
+		servicesWrite := notImplementedReason(servicesUnsupported)
+		r.Get("/tailnet/{tailnet}/services", svc.List)
+		r.Get("/tailnet/{tailnet}/services/{serviceName}", svc.NotFound)
+		r.Put("/tailnet/{tailnet}/services/{serviceName}", servicesWrite)
+		r.Delete("/tailnet/{tailnet}/services/{serviceName}", svc.NotFound)
+		r.Get("/tailnet/{tailnet}/services/{serviceName}/devices", svc.NotFound)
+		r.Get("/tailnet/{tailnet}/services/{serviceName}/device/{deviceId}/approved", svc.NotFound)
+		r.Post("/tailnet/{tailnet}/services/{serviceName}/device/{deviceId}/approved", servicesWrite)
 		// Legacy paths still used by the official tailscale Go client.
-		r.Get("/tailnet/{tailnet}/vip-services", services)
-		r.Get("/tailnet/{tailnet}/vip-services/{serviceName}", services)
-		r.Put("/tailnet/{tailnet}/vip-services/{serviceName}", services)
-		r.Delete("/tailnet/{tailnet}/vip-services/{serviceName}", services)
+		r.Get("/tailnet/{tailnet}/vip-services", svc.List)
+		r.Get("/tailnet/{tailnet}/vip-services/{serviceName}", svc.NotFound)
+		r.Put("/tailnet/{tailnet}/vip-services/{serviceName}", servicesWrite)
+		r.Delete("/tailnet/{tailnet}/vip-services/{serviceName}", svc.NotFound)
 
 		// OAuth apps — SaaS credential management.
 		oauthApps := notImplementedReason("OAuth apps are a Tailscale SaaS feature; headtotails issues its own client credentials")

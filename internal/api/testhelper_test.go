@@ -5,7 +5,12 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
+	tailscale "tailscale.com/client/tailscale/v2"
 
 	"github.com/alam0rt/headtotails/internal/headscale"
 )
@@ -52,4 +57,14 @@ func doRequest(handler http.Handler, method, path, token string) *httptest.Respo
 	w := httptest.NewRecorder()
 	handler.ServeHTTP(w, req)
 	return w
+}
+
+// newTestTailscaleClient returns an official Tailscale API client pointed at a
+// test server, so tests can check what the client (and so the Kubernetes
+// operator) makes of headtotails' responses.
+func newTestTailscaleClient(t *testing.T, baseURL, token string) *tailscale.Client {
+	t.Helper()
+	u, err := url.Parse(baseURL)
+	require.NoError(t, err)
+	return &tailscale.Client{BaseURL: u, APIKey: token, Tailnet: "-"}
 }

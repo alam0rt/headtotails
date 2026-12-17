@@ -7,6 +7,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rsa"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"io"
 	"math/big"
 	"net/http"
+	"path"
 	"strings"
 	"sync"
 	"time"
@@ -53,8 +55,9 @@ func (c *JWTClaims) AudienceContains(aud string) bool {
 // OIDC discovery endpoint.
 type OIDCValidator struct {
 	issuerURL  string
-	audience   string // expected audience (optional)
-	clientID   string // expected client_id
+	audience   string   // expected audience (optional)
+	clientID   string   // expected client_id
+	subjects   []string // allowed subjects (path.Match globs); empty allows any
 	httpClient *http.Client
 
 	mu   sync.RWMutex
@@ -81,7 +84,20 @@ func NewOIDCValidator(issuerURL, audience, clientID string, httpClient *http.Cli
 	}
 }
 
-// Validate verifies the JWT signature, expiry, issuer, and optionally audience.
+// WithSubjects restricts the subjects whose tokens are accepted. Each entry is
+// an exact subject or a path.Match glob, such as
+// "system:serviceaccount:tailscale:*". Empty entries are ignored.
+func (v *OIDCValidator) WithSubjects(subjects []string) *OIDCValidator {
+	for _, s := range subjects {
+		if s = strings.TrimSpace(s); s != "" {
+			v.subjects = append(v.subjects, s)
+		}
+	}
+	return v
+}
+
+// Validate verifies the JWT signature, expiry, issuer, and, when configured,
+// audience and subject.
 func (v *OIDCValidator) Validate(ctx context.Context, rawJWT string) (*JWTClaims, error) {
 	// 1. Decode header to get kid + alg.
 	parts := strings.SplitN(rawJWT, ".", 3)
@@ -130,7 +146,12 @@ func (v *OIDCValidator) Validate(ctx context.Context, rawJWT string) (*JWTClaims
 
 	// 5. Validate claims.
 	now := time.Now().Unix()
-	if claims.ExpiresAt != 0 && now > claims.ExpiresAt {
+	// A token without exp never expires; the Tailscale client refuses to send
+	// one, and so does headtotails.
+	if claims.ExpiresAt == 0 {
+		return nil, errors.New("wif: token has no exp claim")
+	}
+	if now > claims.ExpiresAt {
 		return nil, errors.New("wif: token expired")
 	}
 	if claims.Issuer != v.issuerURL {
@@ -138,6 +159,9 @@ func (v *OIDCValidator) Validate(ctx context.Context, rawJWT string) (*JWTClaims
 	}
 	if v.audience != "" && !claims.AudienceContains(v.audience) {
 		return nil, fmt.Errorf("wif: audience %q not found in token", v.audience)
+	}
+	if len(v.subjects) > 0 && !subjectAllowed(claims.Subject, v.subjects) {
+		return nil, fmt.Errorf("wif: subject %q is not allowed", claims.Subject)
 	}
 
 	return &claims, nil
@@ -349,8 +373,12 @@ func TokenExchangeHandler(validator JWTValidator, hmacSecret, expectedClientID s
 			return
 		}
 
+		// The Tailscale client (tailscale.com/client/tailscale/v2
+		// IdentityFederation, used by the Kubernetes operator) sends only
+		// client_id and jwt, with no grant_type. Accept that, and still reject
+		// any grant_type other than client_credentials.
 		grantType := r.FormValue("grant_type")
-		if grantType != "client_credentials" {
+		if grantType != "" && grantType != "client_credentials" {
 			writeError(w, http.StatusBadRequest, "unsupported grant_type; only client_credentials is supported")
 			return
 		}
@@ -364,7 +392,7 @@ func TokenExchangeHandler(validator JWTValidator, hmacSecret, expectedClientID s
 			writeError(w, http.StatusBadRequest, "missing client_id")
 			return
 		}
-		if clientID != expectedClientID {
+		if subtle.ConstantTimeCompare([]byte(clientID), []byte(expectedClientID)) != 1 {
 			writeError(w, http.StatusUnauthorized, "invalid client_id")
 			return
 		}
@@ -397,4 +425,17 @@ func TokenExchangeHandler(validator JWTValidator, hmacSecret, expectedClientID s
 			ExpiresIn:   int(oauthTokenTTL.Seconds()),
 		})
 	}
+}
+
+// subjectAllowed reports whether sub matches one of the allowed patterns.
+func subjectAllowed(sub string, allowed []string) bool {
+	if sub == "" {
+		return false
+	}
+	for _, pattern := range allowed {
+		if ok, err := path.Match(pattern, sub); err == nil && ok {
+			return true
+		}
+	}
+	return false
 }

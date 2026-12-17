@@ -1,46 +1,58 @@
-# Tailscale `cmd/k8s-operator` vs `headtotails` Compatibility
+# Tailscale Kubernetes operator vs `headtotails` compatibility
 
-This document compares current upstream `tailscale/tailscale` `cmd/k8s-operator` behavior with what `headtotails` currently implements when used against a self-hosted Headscale control plane.
+Checked against the operator in `tailscale/tailscale` **v1.106.7**
+(`cmd/k8s-operator`, `k8s-operator/`), which uses
+`tailscale.com/client/tailscale/v2` **v2.10.1**, with headscale **v0.29.8**.
 
 ## Summary
 
-`headtotails` is compatible with the core operator path (OAuth client credentials, key creation, device get/delete), but there are important gaps for full mainline operator compatibility (notably VIP services and token exchange).
+Everything the operator does through the Tailscale API works, except the
+features built on Tailscale Services, which headscale does not implement:
+`ProxyGroup`-backed Ingresses and Services (`tailscale.com/proxy-group`) and the
+HA API server proxy. Those fail with a clear `501` from headtotails rather than
+appearing to work.
 
-## Compatibility Table
+## What the operator calls
 
-| Area | Upstream operator expectation (`cmd/k8s-operator`) | `headtotails` status | Impact | Recommended action |
-|---|---|---|---|---|
-| OAuth token endpoint (client credentials) | `POST /api/v2/oauth/token` | Implemented | Works for default static credential flow | None |
-| Legacy OAuth endpoint | `POST /oauth/token` (legacy/compat path) | Implemented | Works for clients using legacy path | None |
-| OAuth token exchange (WIF mode) | `POST /api/v2/oauth/token-exchange` | Not implemented | Workload identity federation mode fails | Add token exchange endpoint or avoid WIF mode |
-| Auth key management | `GET/POST /api/v2/tailnet/{t}/keys`, `GET/DELETE /keys/{id}` | Implemented | Operator key generation works | None |
-| Device get/delete | `GET/DELETE /api/v2/device/{id}` | Implemented | Cleanup and status lookup works | None |
-| Device list | `GET /api/v2/tailnet/{t}/devices` | Implemented | Tailnet/device reads work | None |
-| VIP Services API | `GET/PUT/DELETE /api/v2/tailnet/{t}/services*` | Returns `501` by design | Tailnet readiness and VIP-service-related features can fail | Implement services endpoints or avoid features requiring VIP services |
-| Tailnet CR readiness checks | Reconciler validates OAuth by calling devices + keys + VIP services list | Partially compatible (fails on services list) | Tailnet may stay not-ready in upstream reconciler | Implement VIP services list semantics or skip Tailnet CR workflow |
-| Operator base URL env | `OPERATOR_LOGIN_SERVER` sets control/API base | Repo docs currently mention `TAILSCALE_API_URL` patch | Misconfiguration risk with current upstream operator | Update docs/manifests to `OPERATOR_LOGIN_SERVER` |
-| Proxy login-server propagation | Proxies must use Headscale login server | Compatible via Tailnet `loginUrl` and ProxyClass `TS_EXTRA_ARGS` | Proxy registration can work against Headscale | Keep existing overlay pattern |
-| Multi-replica API auth behavior | Any operator/API client may hit any pod | In-memory OAuth token store per replica | Possible intermittent 401 without sticky sessions/shared validator | Use single replica, sticky sessions, or stateless shared token validation |
-
-## Endpoint-Level Diff (Operator-Critical)
-
-| Endpoint | Needed by upstream operator | `headtotails` |
+| Operator flow | API calls | `headtotails` |
 |---|---|---|
-| `POST /api/v2/oauth/token` | Yes | `200` supported |
-| `POST /api/v2/oauth/token-exchange` | Optional (WIF mode) | `501`/missing |
-| `GET /api/v2/tailnet/{t}/keys` | Yes | `200` supported |
-| `POST /api/v2/tailnet/{t}/keys` | Yes | `200` supported |
-| `GET /api/v2/device/{id}` | Yes | `200` supported |
-| `DELETE /api/v2/device/{id}` | Yes | `200` supported |
-| `GET /api/v2/tailnet/{t}/services` | Used by reconcilers/readiness and VIP-service flows | `501` not implemented |
-| `PUT /api/v2/tailnet/{t}/services/{serviceId}` | Used by VIP-service flows | `501` not implemented |
-| `DELETE /api/v2/tailnet/{t}/services/{serviceId}` | Used by VIP-service flows | `501` not implemented |
+| Authenticate with a client secret | `POST /api/v2/oauth/token` (client credentials, Basic auth first, then form) | Supported. Basic credentials are accepted form-encoded, as RFC 6749 §2.3.1 and the Go oauth2 library do them |
+| Authenticate with workload identity federation | `POST /api/v2/oauth/token-exchange` (`client_id`, `jwt`; no `grant_type`) | Supported when `WIF_ENABLED=true`; see [WIF](#workload-identity-federation) |
+| Mint auth keys for proxies | `POST /api/v2/tailnet/-/keys` | Supported (headscale pre-auth keys) |
+| `Tailnet` resource readiness check | `GET devices`, `GET keys`, `GET vip-services` | Supported. The services list is always empty |
+| Delete a proxy's device | `DELETE /api/v2/device/{nodeId}` | Supported; unknown or non-numeric IDs are `404`, which the operator treats as already deleted |
+| Find and delete a device whose proxy died before recording its ID | `GET devices?machineKey=mkey:…`, then `DELETE /device/{nodeId}` | Supported: devices carry `machineKey` and `nodeId`, and the list honours the filter |
+| `Recorder` status | `GET /api/v2/device/{nodeId}` (hostname, addresses) | Supported |
+| `ProxyGroup` Ingress / Service, HA API server proxy | `PUT /tailnet/-/vip-services/{name}`, plus get/delete | Create is `501` (headscale has no Tailscale Services). Get and delete are `404`, so cleanup finishes |
 
-## Suggested Compatibility Profiles
+## Tailscale Services
 
-| Profile | Expected result |
+headscale does not implement Tailscale Services (formerly VIP services). It
+cannot allocate a service VIP, advertise it to peers, or grant a node the
+service-host capability. So headtotails never creates a service. It answers the
+read side truthfully: the list is empty and any named service is `404`. Before
+this, every services call returned `501`, which kept every `Tailnet` resource at
+`InvalidOAuth` ("failed to list tailscale services") even though its
+credentials were fine.
+
+## Workload identity federation
+
+With `WIF_ENABLED=true`, the operator can authenticate with a projected service
+account token instead of a client secret. headtotails checks the token's
+signature against the issuer's JWKS, its `iss`, `aud`, `exp`, and that its `sub`
+is in `WIF_SUBJECTS`. All of `WIF_ISSUER_URL`, `WIF_CLIENT_ID`, `WIF_AUDIENCE`
+and `WIF_SUBJECTS` are required, because otherwise any service account in the
+cluster could trade its token for an admin token.
+
+To use it, headtotails must reach the issuer's discovery document and JWKS
+(for a Kubernetes issuer, that means allowing anonymous access to the service
+account issuer discovery endpoints), and the operator must be given a client ID
+and the projected token at `/var/run/secrets/tailscale/serviceaccount/token`.
+
+## Other notes
+
+| Area | Note |
 |---|---|
-| Core operator usage (keys/devices, static OAuth secret, no WIF, no VIP-service-heavy features) | Generally compatible |
-| Full upstream feature parity with current `cmd/k8s-operator` | Not yet compatible |
-| WIF/token-exchange deployment | Not compatible until `/oauth/token-exchange` exists |
-| Tailnet CR with strict readiness checks against services API | May fail/not-ready until VIP services API behavior is addressed |
+| Operator base URL | Set `OPERATOR_LOGIN_SERVER` to the headscale URL; route `/api/v2/*` and `/oauth/*` on it to headtotails |
+| Proxy login server | Proxies follow the `Tailnet` resource's `loginUrl` or the operator's login server |
+| Replicas | OAuth tokens live in memory per pod: run one replica or use sticky sessions |

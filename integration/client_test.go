@@ -150,7 +150,8 @@ func TestClientPolicyValidate(t *testing.T) {
 // Kubernetes operator uses, driven entirely by the official client library:
 //
 //  1. Create auth key
-//  2. List devices
+//  2. List devices, by machine key too, plus keys and services (the Tailnet
+//     resource's readiness check)
 //  3. Delete auth key (cleanup)
 func TestClientOperatorSequence(t *testing.T) {
 	client := newTailscaleClient(t)
@@ -185,9 +186,20 @@ func TestClientOperatorSequence(t *testing.T) {
 	require.NotEmpty(t, key.ID)
 	require.NotEmpty(t, key.Key)
 
-	// 2. List devices (may be empty — that's OK).
+	// 2. List devices (may be empty — that's OK), then look one up by
+	// machine key as the operator does when cleaning up an orphaned device.
 	_, err = client.Devices().List(ctx)
 	require.NoError(t, err, "list devices")
+	devices, err := client.Devices().List(ctx, tailscale.WithFilter("machineKey", []string{"mkey:0000"}))
+	require.NoError(t, err, "list devices by machine key")
+	require.Empty(t, devices)
+
+	// The Tailnet resource's readiness check also lists keys and services.
+	_, err = client.Keys().List(ctx, false)
+	require.NoError(t, err, "list keys")
+	services, err := client.VIPServices().List(ctx)
+	require.NoError(t, err, "list services")
+	require.Empty(t, services)
 
 	// 3. Delete auth key (operator cleanup).
 	err = client.Keys().Delete(ctx, key.ID)

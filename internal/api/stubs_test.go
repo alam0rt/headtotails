@@ -78,18 +78,10 @@ func TestStubEndpoints(t *testing.T) {
 		{http.MethodGet, "/api/v2/posture/integrations/int1", postureReason},
 		{http.MethodPatch, "/api/v2/posture/integrations/int1", postureReason},
 		{http.MethodDelete, "/api/v2/posture/integrations/int1", postureReason},
-		// Services, plus the legacy vip-services paths the tailscale client still uses.
-		{http.MethodGet, "/api/v2/tailnet/-/services", servicesReason},
-		{http.MethodGet, "/api/v2/tailnet/-/services/svc1", servicesReason},
+		// Services can't be created or changed; reads are in services_test.go.
 		{http.MethodPut, "/api/v2/tailnet/-/services/svc1", servicesReason},
-		{http.MethodDelete, "/api/v2/tailnet/-/services/svc1", servicesReason},
-		{http.MethodGet, "/api/v2/tailnet/-/services/svc1/devices", servicesReason},
-		{http.MethodGet, "/api/v2/tailnet/-/services/svc1/device/1/approved", servicesReason},
 		{http.MethodPost, "/api/v2/tailnet/-/services/svc1/device/1/approved", servicesReason},
-		{http.MethodGet, "/api/v2/tailnet/-/vip-services", servicesReason},
-		{http.MethodGet, "/api/v2/tailnet/-/vip-services/svc1", servicesReason},
 		{http.MethodPut, "/api/v2/tailnet/-/vip-services/svc1", servicesReason},
-		{http.MethodDelete, "/api/v2/tailnet/-/vip-services/svc1", servicesReason},
 		// OAuth apps
 		{http.MethodGet, "/api/v2/tailnet/-/oauth-apps", oauthAppsReason},
 		{http.MethodPost, "/api/v2/tailnet/-/oauth-apps", oauthAppsReason},

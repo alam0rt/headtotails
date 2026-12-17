@@ -246,7 +246,8 @@ func TestOAuthTokenHandlerBasicAuthBase64Credentials(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/api/v2/oauth/token",
 		strings.NewReader(body.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	// This is exactly how golang.org/x/oauth2/clientcredentials sends creds.
+	// Some clients send the credentials raw, without the form-encoding RFC
+	// 6749 asks for. TestOAuthTokenHandlerOAuth2Library covers the encoded form.
 	req.SetBasicAuth(clientID, clientSecret)
 	w := httptest.NewRecorder()
 
